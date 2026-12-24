@@ -7,15 +7,22 @@ jobs:
   login:
     name: Majsoul-Login
     runs-on: ubuntu-22.04
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v3
 
       - name: Install Selenium
-        run: pip install selenium==4.17.2
+        run: pip install selenium==4.17.2 pillow
+
+      - name: Show Chrome version
+        run: google-chrome --version || chromium --version || chromium-browser --version || true
 
       - name: Majsoul login
-        run: python login.py ${{ secrets.EMAIL }} ${{ secrets.PASSWD }}
+        env:
+          EMAIL: ${{ secrets.EMAIL }}
+          PASSWD: ${{ secrets.PASSWD }}
+        run: python login.py
 
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
@@ -24,4 +31,3 @@ jobs:
           name: screenshots
           path: |
             *.png
-            !error_*.png
