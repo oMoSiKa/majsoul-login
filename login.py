@@ -17,6 +17,23 @@ EMAIL_POINT = (0.743, 0.287)
 PASSWD_POINT = (0.743, 0.397)
 LOGIN_POINT = (0.744, 0.590)
 
+# 登录页的 canvas 内部分辨率是 2560x1440。Actions 的无 GPU runner 用 SwiftShader 软件渲染
+# 这个分辨率会把渲染进程压死（截图 10s 超时、画面全黑）。在 createUnityInstance 读取
+# canvas 之前把内部分辨率降到 1280x720；CSS 显示尺寸不变，登录界面比例也不变。
+SHRINK_CANVAS_SCRIPT = """
+(function () {
+  const originalQuerySelector = Document.prototype.querySelector;
+  Document.prototype.querySelector = function (selector) {
+    const el = originalQuerySelector.call(this, selector);
+    if (el && el.id === 'unity-canvas') {
+      el.width = 1280;
+      el.height = 720;
+    }
+    return el;
+  };
+})();
+"""
+
 
 def env_seconds(name, default):
     """允许用环境变量覆盖等待时间（本地调试用），未设置时用默认值。"""
@@ -81,7 +98,10 @@ def wait_for_rendered(driver, index, timeout=RENDER_TIMEOUT):
         if not blank:
             return last_ratio
         time.sleep(5)
-    driver.save_screenshot(f"error_canvas_{index}.png")
+    try:
+        driver.save_screenshot(f"error_canvas_{index}.png")
+    except Exception:
+        pass
     raise RuntimeError(
         f"游戏画面在 {timeout}s 内一直是黑屏（非黑像素占比 {last_ratio:.2%}），WebGL 没有渲染出来"
     )
@@ -119,15 +139,23 @@ def build_options():
 def login_account(index, email, passwd):
     driver = webdriver.Chrome(options=build_options())
     try:
+        # 必须在页面脚本执行前注入：降低 Unity canvas 的内部分辨率，软件渲染才跑得动
+        driver.execute_cdp_cmd(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": SHRINK_CANVAS_SCRIPT},
+        )
         driver.get("https://game.maj-soul.net/1/")
-        print(f"Account {index} loading game...")
+        print(f"Account {index} loading game...", flush=True)
 
         try:
             screen = WebDriverWait(driver, CANVAS_TIMEOUT).until(
                 EC.presence_of_element_located((By.TAG_NAME, "canvas"))
             )
         except Exception:
-            driver.save_screenshot(f"error_canvas_{index}.png")
+            try:
+                driver.save_screenshot(f"error_canvas_{index}.png")
+            except Exception:
+                pass
             raise
 
         wait_for_rendered(driver, index)
@@ -147,7 +175,7 @@ def login_account(index, email, passwd):
 
         # 登录
         click_canvas_at(driver, screen, LOGIN_POINT)
-        print(f"Account {index} entering game...")
+        print(f"Account {index} entering game...", flush=True)
         time.sleep(AFTER_LOGIN_WAIT)
 
         blank, ratio = screenshot_stats(driver, f"login_success_{index}.png")
@@ -155,14 +183,14 @@ def login_account(index, email, passwd):
             raise RuntimeError(
                 f"点击登录后画面仍是黑屏（非黑像素占比 {ratio:.2%}）"
             )
-        print(f"Account {index} login completed")
+        print(f"Account {index} login completed", flush=True)
     finally:
         driver.quit()
 
 
 def main():
     accounts = load_accounts()
-    print(f"Config {len(accounts)} accounts")
+    print(f"Config {len(accounts)} accounts", flush=True)
     failures = []
     for index, (email, passwd) in enumerate(accounts, start=1):
         print("----------------------------")
@@ -170,7 +198,7 @@ def main():
             login_account(index, email, passwd)
         except Exception as exc:
             failures.append(index)
-            print(f"Account {index} FAILED: {exc}")
+            print(f"Account {index} FAILED: {exc}", flush=True)
     if failures:
         raise SystemExit(f"以下账号登录失败: {failures}")
 
